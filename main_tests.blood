@@ -32,7 +32,7 @@ test "the first tick takes focus, so a space key press starts the game" {
 }
 
 test "the view centres the world below the window buttons" {
-    let wide = bloody_invaders.canvas.Canvas.fit(ui.Size.new(1200.0, 708.0), 28.0, 600.0, 680.0)
+    let wide = bloody_invaders.canvas.Canvas.fit(bloody_invaders.canvas.Size { w: 1200.0, h: 708.0 }, 28.0, 600.0, 680.0)
     assert wide.scale == 1.0
     assert wide.ox == 300.0
     assert wide.oy == 28.0
@@ -42,7 +42,7 @@ test "every phase draws, also in an empty window" {
     for p in [bloody_invaders.game.Phase.Title, .Playing, .Paused, .Dying, .Cleared, .GameOver] {
         let w = bloody_invaders.game.World.new(7)
         w.phase = p
-        assert bloody_invaders.view.paint(w, ui.Size.new(600.0, 680.0)).len() > 100
-        assert bloody_invaders.view.paint(w, ui.Size.new(0.0, 0.0)).len() > 100
+        assert bloody_invaders.view.paint(w, .{ size: bloody_invaders.canvas.Size { w: 600.0, h: 680.0 } }).len() > 100
+        assert bloody_invaders.view.paint(w, .{ size: bloody_invaders.canvas.Size { w: 0.0, h: 0.0 } }).len() > 100
     }
 }

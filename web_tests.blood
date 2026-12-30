@@ -1,0 +1,40 @@
+/// Tests for the browser adapter, through the functions that `web/game.js` calls.
+namespace bloody_invaders.web_tests
+
+test "a page paints, and its rectangles arrive as numbers" {
+    let page = bloody_invaders.web.invaders_open(7)
+    assert page != 0
+    let n = bloody_invaders.web.invaders_frame(page, 0.016, 600.0, 680.0)
+    assert n > 100
+    let size = n.to_u64() * bloody_invaders.web.STRIDE
+    let out: Vec<f32> = Vec.filled(size, -1.0)
+    assert bloody_invaders.web.invaders_read(page, mut out.items.slice_mut(0, size)) == n
+    // The first rectangle is the backdrop, which covers the page.
+    assert out[0] == 0.0 && out[1] == 0.0
+    assert out[2] == 600.0 && out[3] == 680.0
+    assert out[4] == 11.0 / 255.0
+    assert out[7] == 1.0
+    // A second read works, so the page survives the first one.
+    assert bloody_invaders.web.invaders_read(page, mut out.items.slice_mut(0, size)) == n
+}
+
+test "a small buffer receives only the rectangles that fit" {
+    let page = bloody_invaders.web.invaders_open(7)
+    let _ = bloody_invaders.web.invaders_frame(page, 0.016, 600.0, 680.0)
+    let out: Vec<f32> = Vec.filled(30, 0.0)
+    assert bloody_invaders.web.invaders_read(page, mut out.items.slice_mut(0, 30)) == 2
+}
+
+test "the fire key starts a game, which paints a different frame" {
+    let page = bloody_invaders.web.invaders_open(7)
+    let title = bloody_invaders.web.invaders_frame(page, 0.016, 600.0, 680.0)
+    bloody_invaders.web.invaders_key(page, 2, true)
+    assert bloody_invaders.web.invaders_frame(page, 0.016, 600.0, 680.0) != title
+    bloody_invaders.web.invaders_key(page, 99, true)
+}
+
+test "an unknown handle does nothing" {
+    bloody_invaders.web.invaders_key(0, 2, true)
+    bloody_invaders.web.invaders_blur(0)
+    assert bloody_invaders.web.invaders_frame(0, 0.016, 600.0, 680.0) == 0
+}

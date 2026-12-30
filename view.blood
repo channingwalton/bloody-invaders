@@ -86,23 +86,30 @@ const LEECH: [str; 7] = [
     "..#.#.#..#.#.#..",
 ]
 
-/// The height in points of the strip that holds the window buttons. The host draws them on top
-/// of the content.
-pub const TITLE_BAR: f32 = 28.0
+/// What the view needs to know about its host.
+@derive(Copy) pub struct Host {
+    /// The size of the window in points.
+    size: bloody_invaders.canvas.Size
+    /// The height in points that the host covers at the top, for example with window buttons.
+    inset: f32 = 0.0
+    /// True when the Escape key closes the game.
+    can_quit: bool = false
+}
 
-fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+fn rgb(c: u32) -> bloody_invaders.canvas.Ink { bloody_invaders.canvas.Ink { rgb: c } }
 
-/// Paints one frame. `window` is the size of the window in points.
-pub fn paint(w: bloody_invaders.game.World, window: ui.Size) -> Vec<ui.engine.TriInst> {
+/// Paints one frame. Later rectangles cover earlier ones.
+pub fn paint(w: bloody_invaders.game.World, host: Host) -> Vec<bloody_invaders.canvas.Quad> {
+    let window = host.size
     let c = bloody_invaders.canvas.Canvas.fit(
-        window, TITLE_BAR, bloody_invaders.game.WIDTH, bloody_invaders.game.HEIGHT,
+        window, host.inset, bloody_invaders.game.WIDTH, bloody_invaders.game.HEIGHT,
     )
     let home = (c.ox, c.oy)
     backdrop(mut c, window)
     c.ox = home.0 + std.f32.sin(w.clock * 71.0) * w.shake * c.scale
     c.oy = home.1 + std.f32.sin(w.clock * 53.0) * w.shake * c.scale * 0.6
     if w.phase == .Title {
-        title(mut c, w)
+        title(mut c, w, host.can_quit)
     } else {
         field(mut c, w)
     }
@@ -113,10 +120,10 @@ pub fn paint(w: bloody_invaders.game.World, window: ui.Size) -> Vec<ui.engine.Tr
     if w.phase != .Title { status(mut c, w) }
     banner(mut c, w)
     letterbox(mut c, window)
-    std.mem.take(mut c.tris)
+    std.mem.take(mut c.quads)
 }
 
-priv fn backdrop(mut c: bloody_invaders.canvas.Canvas, window: ui.Size) {
+priv fn backdrop(mut c: bloody_invaders.canvas.Canvas, window: bloody_invaders.canvas.Size) {
     let k = c.scale
     let x = -c.ox / k
     let y = -c.oy / k
@@ -125,7 +132,7 @@ priv fn backdrop(mut c: bloody_invaders.canvas.Canvas, window: ui.Size) {
 
 /// Covers the space outside the world: blood above, black elsewhere. Without it, screen shake
 /// and droplets could show there.
-priv fn letterbox(mut c: bloody_invaders.canvas.Canvas, window: ui.Size) {
+priv fn letterbox(mut c: bloody_invaders.canvas.Canvas, window: bloody_invaders.canvas.Size) {
     let black = rgb(0x050102)
     let side = c.ox / c.scale
     let above = c.oy / c.scale
@@ -243,7 +250,7 @@ priv fn bleeding(mut c: bloody_invaders.canvas.Canvas, s: str, y: f32, px: f32, 
     }
 }
 
-priv fn title(mut c: bloody_invaders.canvas.Canvas, w: bloody_invaders.game.World) {
+priv fn title(mut c: bloody_invaders.canvas.Canvas, w: bloody_invaders.game.World, can_quit: bool) {
     let mid = bloody_invaders.game.WIDTH / 2.0
     let ink = rgb(0xFFE9E3)
     let faint = rgb(0xC98A8A)
@@ -259,7 +266,7 @@ priv fn title(mut c: bloody_invaders.canvas.Canvas, w: bloody_invaders.game.Worl
         y += 36.0
     }
     c.text_centred("ARROWS MOVE   SPACE FIRES", mid, 510.0, 2.0, faint)
-    c.text_centred("P PAUSES   ESC QUITS", mid, 534.0, 2.0, faint)
+    c.text_centred(if can_quit { "P PAUSES   ESC QUITS" } else { "P PAUSES" }, mid, 534.0, 2.0, faint)
     if (w.clock * 1.6).to_u64() % 2 == 0 {
         c.text_centred("PRESS SPACE TO DRAW BLOOD", mid, 584.0, 3.0, ink)
     }
@@ -290,6 +297,6 @@ priv fn banner(mut c: bloody_invaders.canvas.Canvas, w: bloody_invaders.game.Wor
 
 /// Darkens the field behind a message.
 priv fn shroud(mut c: bloody_invaders.canvas.Canvas) {
-    let ink = ui.Color.from_rgb(0x0B0205, 0.9)
+    let ink = bloody_invaders.canvas.Ink { rgb: 0x0B0205, alpha: 0.9 }
     c.fill(0.0, 170.0, bloody_invaders.game.WIDTH, 310.0, ink)
 }

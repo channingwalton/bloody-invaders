@@ -1,12 +1,16 @@
-/// A triangle mesh in world units, with rectangles, pixel sprites and pixel text.
+/// A list of rectangles in window points, with helpers for pixel sprites and pixel text in world
+/// units. It does not depend on a UI library: each host draws the rectangles in its own way.
 namespace bloody_invaders.canvas
 
-/// Exact edges on all three sides, so that adjacent cells show no seam.
-const SHARP: u32 = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+/// `rgb` is sRGB, as in `0xRRGGBB`. `alpha` goes from 0 to 1.
+@derive(Copy, Eq) pub struct Ink { rgb: u32, alpha: f32 = 1.0 }
+@derive(Copy) pub struct Size { w: f32, h: f32 }
+/// The rectangle from (`x0`, `y0`) to (`x1`, `y1`), with a vertical gradient.
+@derive(Copy) pub struct Quad { x0: f32, y0: f32, x1: f32, y1: f32, top: Ink, bottom: Ink }
 
 /// Maps world units to window points: `scale` first, then the origin.
 pub struct Canvas {
-    tris: Vec<ui.engine.TriInst> = []
+    quads: Vec<Quad> = []
     scale: f32 = 1.0
     ox: f32 = 0.0
     oy: f32 = 0.0
@@ -14,28 +18,27 @@ pub struct Canvas {
 
 /// Fits a `w` by `h` world into the window, centred, with its proportions kept. The world stays
 /// below the top `inset` points.
-pub fn Canvas.fit(window: ui.Size, inset: f32, w: f32, h: f32) -> Canvas {
+pub fn Canvas.fit(window: Size, inset: f32, w: f32, h: f32) -> Canvas {
     let room = window.h - inset
     let scale = std.f32.max(std.f32.min(window.w / w, room / h), 0.05)
     Canvas { scale, ox: (window.w - w * scale) / 2.0, oy: inset + (room - h * scale) / 2.0 }
 }
 
 /// Fills a rectangle with a vertical gradient from `top` to `bottom`.
-pub fn Canvas.shade(mut c: Canvas, x: f32, y: f32, w: f32, h: f32, top: ui.Color, bottom: ui.Color) {
+pub fn Canvas.shade(mut c: Canvas, x: f32, y: f32, w: f32, h: f32, top: Ink, bottom: Ink) {
     let x0 = c.ox + x * c.scale
     let y0 = c.oy + y * c.scale
     let x1 = x0 + w * c.scale
     let y1 = y0 + h * c.scale
-    c.tris.push(ui.engine.tri_inst(x0, y0, x1, y0, x0, y1, top, top, bottom, 1.0, ui.engine.NO_CLIP, SHARP))
-    c.tris.push(ui.engine.tri_inst(x1, y0, x1, y1, x0, y1, top, bottom, bottom, 1.0, ui.engine.NO_CLIP, SHARP))
+    c.quads.push(Quad { x0, y0, x1, y1, top, bottom })
 }
 
-pub fn Canvas.fill(mut c: Canvas, x: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
+pub fn Canvas.fill(mut c: Canvas, x: f32, y: f32, w: f32, h: f32, ink: Ink) {
     c.shade(x, y, w, h, ink, ink)
 }
 
 /// Draws the cells of `rows` that hold `mark`. Each cell is a square with side `px`.
-pub fn Canvas.sprite(mut c: Canvas, rows: [str], mark: u8, x: f32, y: f32, px: f32, ink: ui.Color) {
+pub fn Canvas.sprite(mut c: Canvas, rows: [str], mark: u8, x: f32, y: f32, px: f32, ink: Ink) {
     for r in 0..rows.len() {
         let n = rows[r].len()
         let i: u64 = 0
@@ -57,7 +60,7 @@ pub fn text_width(s: str, px: f32) -> f32 {
 }
 
 /// Draws upper-case ASCII text with its top left corner at (`x`, `y`).
-pub fn Canvas.text(mut c: Canvas, s: str, x: f32, y: f32, px: f32, ink: ui.Color) {
+pub fn Canvas.text(mut c: Canvas, s: str, x: f32, y: f32, px: f32, ink: Ink) {
     for i in 0..s.len() {
         let rows = glyph(s.byte(i))
         for r in 0..7u64 {
@@ -76,7 +79,7 @@ pub fn Canvas.text(mut c: Canvas, s: str, x: f32, y: f32, px: f32, ink: ui.Color
     }
 }
 
-pub fn Canvas.text_centred(mut c: Canvas, s: str, mid: f32, y: f32, px: f32, ink: ui.Color) {
+pub fn Canvas.text_centred(mut c: Canvas, s: str, mid: f32, y: f32, px: f32, ink: Ink) {
     c.text(s, mid - text_width(s, px) / 2.0, y, px, ink)
 }
 

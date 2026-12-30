@@ -43,9 +43,33 @@ pub fn msg_of(kind: ui.InputKind) -> Option<Msg> {
     }
 }
 
+/// The height in points of the strip that holds the window buttons. macOS draws them on top of
+/// the content.
+const TITLE_BAR: f32 = 28.0
+/// Exact edges on all three sides, so that adjacent rectangles show no seam.
+const SHARP: u32 = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+
+/// The rectangles as pairs of triangles. A `ui.canvas` holds too few shapes for one frame.
+priv fn mesh(quads: Vec<bloody_invaders.canvas.Quad>) -> Vec<ui.engine.TriInst> {
+    let tris: Vec<ui.engine.TriInst> = Vec.with_capacity(quads.len() * 2)
+    for q in quads {
+        let top = ui.Color.from_rgb(q.top.rgb, q.top.alpha)
+        let bottom = ui.Color.from_rgb(q.bottom.rgb, q.bottom.alpha)
+        tris.push(ui.engine.tri_inst(q.x0, q.y0, q.x1, q.y0, q.x0, q.y1, top, top, bottom, 1.0, ui.engine.NO_CLIP, SHARP))
+        tris.push(ui.engine.tri_inst(q.x1, q.y0, q.x1, q.y1, q.x0, q.y1, top, bottom, bottom, 1.0, ui.engine.NO_CLIP, SHARP))
+    }
+    tris
+}
+
 pub fn draw(app: App, mut v: ui.View<Msg>) {
+    let window = v.vp()
+    let host = bloody_invaders.view.Host {
+        size: bloody_invaders.canvas.Size { w: window.w, h: window.h }
+        inset: TITLE_BAR
+        can_quit: true
+    }
     v.stack("game", ui.Box { h: .Fill }) { mut v =>
-        v.tris(bloody_invaders.view.paint(app.world, v.vp()))
+        v.tris(mesh(bloody_invaders.view.paint(app.world, host)))
     }
     v.on_input { move ev =>
         if msg_of(ev.kind) is .Some(m) { .Send(m) } else { .Pass }
@@ -80,7 +104,7 @@ pub fn play(move start: App) -> u8 needs { ui.WindowHost } {
     while r.next(
         mut app,
         { _app, mut sh => {
-            let h = bloody_invaders.game.HEIGHT + bloody_invaders.view.TITLE_BAR
+            let h = bloody_invaders.game.HEIGHT + TITLE_BAR
             sh.window(ui.app.MAIN, "Bloody Invaders", bloody_invaders.game.WIDTH, h)
             sh.every("tick", std.time.millis(16), .Tick)
         } },

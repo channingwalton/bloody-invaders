@@ -1,0 +1,90 @@
+/// The browser adapter: functions that `web/game.js` calls. `web/game.js` owns the clock, the
+/// keyboard and WebGL.
+namespace bloody_invaders.web
+
+/// The number of `f32` values that describe one rectangle: x0, y0, x1, y1, then red, green, blue
+/// and alpha for the top edge and for the bottom edge. The colours are sRGB, from 0 to 1.
+pub const STRIDE: u64 = 12
+
+struct Page {
+    world: bloody_invaders.game.World
+    quads: Vec<bloody_invaders.canvas.Quad> = []
+}
+
+priv fn button_of(code: u32) -> Option<bloody_invaders.game.Button> {
+    match code {
+        0 => .Some(.Left)
+        1 => .Some(.Right)
+        2 => .Some(.Fire)
+        3 => .Some(.Pause)
+        _ => .None
+    }
+}
+
+/// Starts a game. Returns its handle, or 0 when there is no memory for it.
+@export("invaders_open") pub fn invaders_open(seed: u64) -> u64 {
+    match move std.hot.try_box_new(Page { world: bloody_invaders.game.World.new(seed) }) {
+        .Ok(page) => page
+        .Err(_) => 0
+    }
+}
+
+/// Button codes: 0 is left, 1 is right, 2 is fire and 3 is pause.
+@export("invaders_key") pub fn invaders_key(page: u64, code: u32, down: bool) {
+    let .Some(button) = button_of(code) else { return }
+    let _ = std.hot.try_with_box_mut<Page, ()>(page) { mut p =>
+        if down {
+            bloody_invaders.game.press(mut p.world, button)
+        } else {
+            bloody_invaders.game.release(mut p.world, button)
+        }
+    }
+}
+
+@export("invaders_blur") pub fn invaders_blur(page: u64) {
+    let _ = std.hot.try_with_box_mut<Page, ()>(page) { mut p => bloody_invaders.game.lose_focus(mut p.world) }
+}
+
+/// Advances the game by `elapsed` seconds and paints it for a `w` by `h` page. Returns the number
+/// of rectangles to read.
+@export("invaders_frame") pub fn invaders_frame(page: u64, elapsed: f32, w: f32, h: f32) -> u32 {
+    std.hot.try_with_box_mut<Page, u32>(page) { mut p =>
+        bloody_invaders.game.advance(mut p.world, elapsed)
+        p.quads = bloody_invaders.view.paint(p.world, .{ size: bloody_invaders.canvas.Size { w, h } })
+        p.quads.len().to_u32()
+    } ?? 0
+}
+
+/// Copies the rectangles of the last frame into `out`. Returns the number that fitted.
+@export("invaders_read") pub fn invaders_read(page: u64, mut out: [f32]) -> u32 {
+    // The borrow callbacks of `std.hot` cannot write to `out`, so this takes the page out briefly.
+    let taken = std.hot.try_box_take<Page>(page)
+    if move taken is .Some(p) {
+        let n = write_quads(p.quads, mut out)
+        let _ = std.hot.try_box_put(page, move p)
+        return n.to_u32()
+    }
+    0
+}
+
+pub fn write_quads(quads: Vec<bloody_invaders.canvas.Quad>, mut out: [f32]) -> u64 {
+    let n = std.num.min(quads.len(), out.len() / STRIDE)
+    for i in 0..n {
+        let q = quads[i]
+        let at = i * STRIDE
+        out[at] = q.x0
+        out[at + 1] = q.y0
+        out[at + 2] = q.x1
+        out[at + 3] = q.y1
+        write_ink(q.top, mut out, at + 4)
+        write_ink(q.bottom, mut out, at + 8)
+    }
+    n
+}
+
+priv fn write_ink(ink: bloody_invaders.canvas.Ink, mut out: [f32], at: u64) {
+    out[at] = ((ink.rgb >> 16) & 255).to_f32() / 255.0
+    out[at + 1] = ((ink.rgb >> 8) & 255).to_f32() / 255.0
+    out[at + 2] = (ink.rgb & 255).to_f32() / 255.0
+    out[at + 3] = ink.alpha
+}

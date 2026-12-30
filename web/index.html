@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloody Invaders</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #050102; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #message { position: fixed; inset: 0; display: grid; place-items: center; padding: 2rem;
+    color: #ffe9e3; font: 1rem/1.5 ui-monospace, monospace; text-align: center; }
+  #message[hidden] { display: none; }
+</style>
+</head>
+<body>
+<canvas id="game" role="img" aria-label="Bloody Invaders, a Space Invaders game. The arrow keys move, Space fires and P pauses."></canvas>
+<p id="message" role="status">Loading</p>
+<script type="module" src="game.js"></script>
+</body>
+</html>
