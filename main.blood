@@ -1,13 +1,97 @@
+/// The window: turns host input and time into calls on the game core, and draws the result.
 namespace bloody_invaders
 
-pub fn greet() -> str {
-    "hello from bloody_invaders\n"
+@derive(Copy, Eq) pub enum Msg {
+    Tick
+    Press { button: bloody_invaders.game.Button }
+    Release { button: bloody_invaders.game.Button }
+    Blur
+    Quit
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(greet())?
+pub struct App {
+    world: bloody_invaders.game.World
+    /// The host time of the last tick, in nanoseconds. It is 0 before the first tick.
+    last_ns: u64 = 0
 }
 
-test "greets" {
-    assert greet() == "hello from bloody_invaders\n"
+priv fn button_of(key: ui.KeyIn) -> Option<bloody_invaders.game.Button> {
+    match key {
+        .Left => .Some(.Left)
+        .Right => .Some(.Right)
+        .Space | .Enter => .Some(.Fire)
+        _ => .None
+    }
+}
+
+/// The message for one input event, or `.None` when the game does not use the event.
+pub fn msg_of(kind: ui.InputKind) -> Option<Msg> {
+    match kind {
+        .Key { key: .Escape, .. } => .Some(.Quit)
+        .Key { key, repeat } => {
+            if repeat { return .None }
+            let .Some(button) = button_of(key) else { return .None }
+            .Some(.Press { button })
+        }
+        .KeyUp { key } => {
+            let .Some(button) = button_of(key) else { return .None }
+            .Some(.Release { button })
+        }
+        .Text { text } => if text == "p" || text == "P" { .Some(.Press { button: .Pause }) } else { .None }
+        .Blur => .Some(.Blur)
+        _ => .None
+    }
+}
+
+pub fn draw(app: App, mut v: ui.View<Msg>) {
+    v.stack("game", ui.Box { h: .Fill }) { mut v =>
+        v.tris(bloody_invaders.view.paint(app.world, v.vp()))
+    }
+    v.on_input { move ev =>
+        if msg_of(ev.kind) is .Some(m) { .Send(m) } else { .Pass }
+    }
+}
+
+pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Tick => {
+            let now = std.perf.now_ns()
+            if app.last_ns == 0 {
+                // Key events go to the focused node, so the game takes focus at the start.
+                cmds.focus(ui.key("game"))
+            } else {
+                let elapsed = (now - std.num.min(app.last_ns, now)).to_f64() / 1_000_000_000.0
+                bloody_invaders.game.advance(mut app.world, elapsed.to_f32())
+            }
+            app.last_ns = now
+        }
+        .Press { button } => bloody_invaders.game.press(mut app.world, button)
+        .Release { button } => bloody_invaders.game.release(mut app.world, button)
+        .Blur => bloody_invaders.game.lose_focus(mut app.world)
+        .Quit => cmds.quit()
+    }
+}
+
+/// Runs the window until it closes. Returns 0, or 2 when the window cannot open.
+pub fn play(move start: App) -> u8 needs { ui.WindowHost } {
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let app = move start
+    while r.next(
+        mut app,
+        { _app, mut sh => {
+            let h = bloody_invaders.game.HEIGHT + bloody_invaders.view.TITLE_BAR
+            sh.window(ui.app.MAIN, "Bloody Invaders", bloody_invaders.game.WIDTH, h)
+            sh.every("tick", std.time.millis(16), .Tick)
+        } },
+        { _id, app, mut v => draw(app, mut v) },
+        { mut app, move msg, mut cmds => update(mut app, msg, mut cmds) },
+    ) {}
+    if r.open_error_count() > 0 { 2 } else { 0 }
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        play(App { world: bloody_invaders.game.World.new(std.perf.now_ns()) })
+    }
 }

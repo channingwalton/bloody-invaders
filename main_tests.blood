@@ -1,0 +1,48 @@
+/// Tests for the window adapter: which input reaches the game, and what the view draws.
+namespace bloody_invaders.main_tests
+
+fn app() -> bloody_invaders.App {
+    bloody_invaders.App { world: bloody_invaders.game.World.new(7) }
+}
+
+/// `Scene.input_with` passes the commands by value; the window runner lends them.
+fn on(mut s: bloody_invaders.App, move m: bloody_invaders.Msg, move c: ui.Cmds<bloody_invaders.Msg>) -> ui.Cmds<bloody_invaders.Msg> {
+    bloody_invaders.update(mut s, m, mut c)
+    c
+}
+
+test "keys map to game buttons, and a key repeat does nothing" {
+    assert bloody_invaders.msg_of(.Key { key: .Left, repeat: false }) == .Some(.Press { button: .Left })
+    assert bloody_invaders.msg_of(.Key { key: .Left, repeat: true }) == .None
+    assert bloody_invaders.msg_of(.KeyUp { key: .Space }) == .Some(.Release { button: .Fire })
+    assert bloody_invaders.msg_of(.Text { text: "p" }) == .Some(.Press { button: .Pause })
+    assert bloody_invaders.msg_of(.Text { text: "x" }) == .None
+    assert bloody_invaders.msg_of(.Blur) == .Some(.Blur)
+    assert bloody_invaders.msg_of(.Key { key: .Escape, repeat: false }) == .Some(.Quit)
+}
+
+test "the first tick takes focus, so a space key press starts the game" {
+    let s = app()
+    let w = ui.Scene.open<bloody_invaders.Msg>(64, 600.0, 680.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, bloody_invaders.draw)
+    ui.dispatch_with(mut w, mut s, bloody_invaders.Msg.Tick, bloody_invaders.draw, on)
+    w.input_with(mut s, .Key { key: .Space }, bloody_invaders.draw, on)
+    assert s.world.phase == .Playing
+}
+
+test "the view centres the world below the window buttons" {
+    let wide = bloody_invaders.canvas.Canvas.fit(ui.Size.new(1200.0, 708.0), 28.0, 600.0, 680.0)
+    assert wide.scale == 1.0
+    assert wide.ox == 300.0
+    assert wide.oy == 28.0
+}
+
+test "every phase draws, also in an empty window" {
+    for p in [bloody_invaders.game.Phase.Title, .Playing, .Paused, .Dying, .Cleared, .GameOver] {
+        let w = bloody_invaders.game.World.new(7)
+        w.phase = p
+        assert bloody_invaders.view.paint(w, ui.Size.new(600.0, 680.0)).len() > 100
+        assert bloody_invaders.view.paint(w, ui.Size.new(0.0, 0.0)).len() > 100
+    }
+}

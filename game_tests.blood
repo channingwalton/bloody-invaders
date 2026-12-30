@@ -1,0 +1,173 @@
+/// Tests for the game rules. They drive `World` through buttons and time only, or set up one
+/// situation directly.
+namespace bloody_invaders.game_tests
+
+fn playing() -> bloody_invaders.game.World {
+    let w = bloody_invaders.game.World.new(7)
+    bloody_invaders.game.press(mut w, .Fire)
+    bloody_invaders.game.release(mut w, .Fire)
+    w
+}
+
+fn run(mut w: bloody_invaders.game.World, seconds: f32) {
+    let n = (seconds / bloody_invaders.game.STEP).to_u64()
+    for _ in 0..n { bloody_invaders.game.step(mut w) }
+}
+
+test "fire starts a game with a full formation" {
+    let w = bloody_invaders.game.World.new(7)
+    assert w.phase == .Title
+    bloody_invaders.game.press(mut w, .Fire)
+    assert w.phase == .Playing
+    assert w.aliens.len() == 50
+    assert w.lives == 3
+}
+
+test "the ship stops at both walls" {
+    let w = playing()
+    w.drip_t = 1000.0
+    bloody_invaders.game.press(mut w, .Left)
+    run(mut w, 3.0)
+    assert w.ship_x == 14.0
+    bloody_invaders.game.release(mut w, .Left)
+    bloody_invaders.game.press(mut w, .Right)
+    run(mut w, 3.0)
+    assert w.ship_x == 600.0 - 14.0 - bloody_invaders.game.SHIP_W
+}
+
+test "a shot kills one alien, scores and raises the pool" {
+    let w = playing()
+    let pool = w.pool
+    let a = w.aliens[0]
+    w.shots.push(bloody_invaders.game.Point { x: a.x + 15.0, y: a.y + 8.0 })
+    bloody_invaders.game.step(mut w)
+    assert w.aliens.len() == 49
+    assert w.score == 30
+    assert w.best == 30
+    assert w.shots.is_empty()
+    assert w.pool > pool
+    assert w.droplets.len() > 0
+}
+
+test "the formation turns at the wall and moves down" {
+    let w = playing()
+    w.drip_t = 1000.0
+    let y = w.aliens[0].y
+    run(mut w, 9.0)
+    assert !w.marching_right
+    assert w.aliens[0].y == y + 18.0
+}
+
+test "fewer aliens and later waves march faster" {
+    assert bloody_invaders.game.march_delay(10, 1) < bloody_invaders.game.march_delay(50, 1)
+    assert bloody_invaders.game.march_delay(50, 3) < bloody_invaders.game.march_delay(50, 1)
+}
+
+test "a drip costs one life, then the ship returns with protection" {
+    let w = playing()
+    w.shield_t = 0.0
+    w.drips.push(bloody_invaders.game.Drip { x: w.ship_x + 14.0, y: 600.0, speed: 100.0 })
+    bloody_invaders.game.step(mut w)
+    assert w.phase == .Dying
+    assert w.lives == 2
+    run(mut w, 1.7)
+    assert w.phase == .Playing
+    assert w.shield_t > 0.0
+}
+
+test "a protected ship ignores drips" {
+    let w = playing()
+    w.drips.push(bloody_invaders.game.Drip { x: w.ship_x + 14.0, y: 600.0, speed: 100.0 })
+    bloody_invaders.game.step(mut w)
+    assert w.phase == .Playing
+    assert w.lives == 3
+}
+
+test "the last life ends the game and fire restarts it" {
+    let w = playing()
+    w.shield_t = 0.0
+    w.lives = 1
+    w.score = 500
+    w.best = 500
+    w.drips.push(bloody_invaders.game.Drip { x: w.ship_x + 14.0, y: 600.0, speed: 100.0 })
+    run(mut w, 1.8)
+    assert w.phase == .GameOver
+    bloody_invaders.game.press(mut w, .Fire)
+    assert w.phase == .GameOver
+    run(mut w, 1.0)
+    bloody_invaders.game.press(mut w, .Fire)
+    assert w.phase == .Playing
+    assert w.score == 0
+    assert w.best == 500
+}
+
+test "aliens that reach the ship end the game" {
+    let w = playing()
+    w.aliens.truncate(1)
+    w.aliens[0].y = bloody_invaders.game.SHIP_Y - 20.0
+    run(mut w, 1.0)
+    assert w.phase == .Dying
+    assert w.lives == 0
+}
+
+test "a drip removes part of a clot and stops" {
+    let w = playing()
+    let n = w.clots.len()
+    let c = w.clots[3]
+    w.drips.push(bloody_invaders.game.Drip { x: c.x, y: c.y - 6.0, speed: 100.0 })
+    bloody_invaders.game.step(mut w)
+    assert w.clots.len() < n
+    assert w.drips.is_empty()
+    assert w.lives == 3
+}
+
+test "a cleared wave starts the next one" {
+    let w = playing()
+    w.aliens.clear()
+    bloody_invaders.game.step(mut w)
+    assert w.phase == .Cleared
+    run(mut w, 2.0)
+    assert w.phase == .Playing
+    assert w.wave == 2
+    assert w.aliens.len() == 50
+}
+
+test "pause stops time, and lost focus pauses and releases the buttons" {
+    let w = playing()
+    bloody_invaders.game.press(mut w, .Left)
+    bloody_invaders.game.lose_focus(mut w)
+    assert w.phase == .Paused
+    assert !w.left
+    let clock = w.clock
+    run(mut w, 1.0)
+    assert w.clock == clock
+    bloody_invaders.game.press(mut w, .Pause)
+    assert w.phase == .Playing
+}
+
+test "a long stall does not skip the game forward" {
+    let w = playing()
+    let before = w.clock
+    bloody_invaders.game.advance(mut w, 30.0)
+    assert w.clock - before < 0.11
+}
+
+test "random play keeps every object in bounds" (seed: u64) {
+    let w = bloody_invaders.game.World.new(seed * 7919 + 3)
+    let keys = seed + 1
+    for i in 0..14_400u64 {
+        if i % 30 == 0 {
+            keys = (keys * 1103515245 + 12345) % 2147483648
+            let k = (keys >> 16) % 4
+            w.left = k == 0
+            w.right = k == 1
+            bloody_invaders.game.press(mut w, .Fire)
+        }
+        bloody_invaders.game.step(mut w)
+        assert w.ship_x >= 14.0 && w.ship_x + bloody_invaders.game.SHIP_W <= 586.0
+        assert w.droplets.len() <= 420
+        assert w.lives <= 3
+        assert w.pool <= bloody_invaders.game.POOL_MAX
+    }
+    assert w.best > 0
+}

@@ -1,0 +1,458 @@
+/// The rules of Bloody Invaders. This file has no I/O, no clock and no UI: the caller supplies
+/// button events and elapsed time, and reads the `World` to draw it.
+namespace bloody_invaders.game
+
+pub const WIDTH: f32 = 600.0
+pub const HEIGHT: f32 = 680.0
+/// Length of one simulation step in seconds.
+pub const STEP: f32 = 0.008333334
+/// The world units that one sprite pixel covers.
+pub const PIXEL: f32 = 3.0
+
+pub const COLS: u64 = 10
+pub const ROWS: u64 = 5
+pub const ALIEN_W: f32 = 33.0
+pub const ALIEN_H: f32 = 24.0
+pub const SHIP_W: f32 = 33.0
+pub const SHIP_H: f32 = 36.0
+pub const SHIP_Y: f32 = 596.0
+pub const LEECH_W: f32 = 48.0
+pub const LEECH_H: f32 = 21.0
+pub const LEECH_Y: f32 = 58.0
+pub const CLOT: f32 = 6.0
+pub const SHOT_W: f32 = 3.0
+pub const SHOT_H: f32 = 15.0
+pub const DRIP_W: f32 = 6.0
+pub const DRIP_H: f32 = 12.0
+/// The pool cannot rise above this depth.
+pub const POOL_MAX: f32 = 40.0
+
+const MARGIN: f32 = 14.0
+const SHIP_SPEED: f32 = 290.0
+const SHOT_SPEED: f32 = 620.0
+const RELOAD: f32 = 0.34
+const MAX_DROPLETS: u64 = 420
+
+@derive(Copy, Eq, Show) pub enum Phase { Title, Playing, Paused, Dying, Cleared, GameOver }
+@derive(Copy, Eq, Show) pub enum Button { Left, Right, Fire, Pause }
+@derive(Copy, Eq, Show) pub enum Breed { Bat, Skull, Tick }
+
+@derive(Copy) pub struct Alien { x: f32, y: f32, breed: Breed }
+@derive(Copy) pub struct Point { x: f32, y: f32 }
+@derive(Copy) pub struct Drip { x: f32, y: f32, speed: f32 }
+/// `life` is in seconds. `size` is the side of the square.
+@derive(Copy) pub struct Droplet { x: f32, y: f32, vx: f32, vy: f32, life: f32, size: f32 }
+@derive(Copy) pub struct Leech { x: f32, vx: f32 }
+
+pub struct World {
+    phase: Phase = .Title
+    /// Seconds since the current phase started.
+    phase_t: f32 = 0.0
+    /// Seconds of simulation since the program started. Drives decoration only.
+    clock: f32 = 0.0
+    debt: f32 = 0.0
+    score: u64 = 0
+    best: u64 = 0
+    lives: u64 = 3
+    wave: u64 = 1
+    ship_x: f32 = 283.5
+    reload: f32 = 0.0
+    shield_t: f32 = 0.0
+    left: bool = false
+    right: bool = false
+    fire: bool = false
+    aliens: Vec<Alien> = []
+    /// Toggles at each march step, to select the sprite frame.
+    stride: bool = false
+    marching_right: bool = true
+    march_t: f32 = 0.0
+    shots: Vec<Point> = []
+    drips: Vec<Drip> = []
+    drip_t: f32 = 1.0
+    clots: Vec<Point> = []
+    droplets: Vec<Droplet> = []
+    leech: Option<Leech> = .None
+    leech_t: f32 = 14.0
+    pool: f32 = 6.0
+    shake: f32 = 0.0
+    rng: u64 = 0x9E3779B97F4A7C15
+}
+
+pub fn World.new(seed: u64) -> World {
+    let w = World { rng: seed | 1 }
+    muster(mut w)
+    w
+}
+
+pub fn points(b: Breed) -> u64 {
+    match b { .Bat => 30, .Skull => 20, .Tick => 10 }
+}
+
+/// True when the two rectangles share some area.
+pub fn overlaps(ax: f32, ay: f32, aw: f32, ah: f32, bx: f32, by: f32, bw: f32, bh: f32) -> bool {
+    ax < bx + bw && bx < ax + aw && ay < by + bh && by < ay + ah
+}
+
+/// The delay between march steps. Fewer aliens and later waves make it shorter.
+pub fn march_delay(alive: u64, wave: u64) -> f32 {
+    let share = alive.to_f32() / (COLS * ROWS).to_f32()
+    let haste = 1.0 + 0.15 * (std.num.min(wave, 10) - std.num.min(wave, 1)).to_f32()
+    (0.035 + 0.6 * share) / haste
+}
+
+@overflow(wrap)
+priv fn next_random(x: u64) -> u64 {
+    let a = x ^ (x << 13)
+    let b = a ^ (a >> 7)
+    b ^ (b << 17)
+}
+
+/// A pseudo-random number from 0 up to, and not including, 1.
+priv fn roll(mut w: World) -> f32 {
+    w.rng = next_random(w.rng)
+    ((w.rng >> 20) % 65536).to_f32() / 65536.0
+}
+
+priv fn enter(mut w: World, phase: Phase) {
+    w.phase = phase
+    w.phase_t = 0.0
+}
+
+/// Puts a full formation and four new clots on the field.
+priv fn muster(mut w: World) {
+    w.aliens.clear()
+    w.shots.clear()
+    w.drips.clear()
+    w.clots.clear()
+    w.leech = .None
+    w.leech_t = 14.0
+    w.drip_t = 1.0
+    w.march_t = 0.0
+    w.marching_right = true
+    let drop = 18.0 * (std.num.min(w.wave, 6) - std.num.min(w.wave, 1)).to_f32()
+    for row in 0..ROWS {
+        let breed: Breed = if row == 0 { .Bat } else if row < 3 { .Skull } else { .Tick }
+        for col in 0..COLS {
+            w.aliens.push(Alien {
+                x: 60.0 + 45.0 * col.to_f32()
+                y: 96.0 + 38.0 * row.to_f32() + drop
+                breed
+            })
+        }
+    }
+    for i in 0..4u64 {
+        let left = 66.0 + 138.0 * i.to_f32()
+        for row in 0..6u64 {
+            for col in 0..9u64 {
+                let corner = row == 0 && (col == 0 || col == 8)
+                let arch = row > 3 && col > 2 && col < 6
+                if !corner && !arch {
+                    w.clots.push(Point { x: left + CLOT * col.to_f32(), y: 530.0 + CLOT * row.to_f32() })
+                }
+            }
+        }
+    }
+}
+
+priv fn start(mut w: World) {
+    w.score = 0
+    w.lives = 3
+    w.wave = 1
+    w.pool = 6.0
+    w.droplets.clear()
+    respawn(mut w)
+    muster(mut w)
+    enter(mut w, .Playing)
+}
+
+priv fn respawn(mut w: World) {
+    w.ship_x = (WIDTH - SHIP_W) / 2.0
+    w.reload = 0.0
+    w.shield_t = 2.0
+    w.drips.clear()
+    w.shots.clear()
+}
+
+pub fn press(mut w: World, b: Button) {
+    match b {
+        .Left => w.left = true
+        .Right => w.right = true
+        .Fire => {
+            w.fire = true
+            if w.phase == .Title || (w.phase == .GameOver && w.phase_t > 0.8) { start(mut w) }
+        }
+        .Pause => {
+            if w.phase == .Playing { enter(mut w, .Paused) } else if w.phase == .Paused { enter(mut w, .Playing) }
+        }
+    }
+}
+
+pub fn release(mut w: World, b: Button) {
+    match b {
+        .Left => w.left = false
+        .Right => w.right = false
+        .Fire => w.fire = false
+        .Pause => {}
+    }
+}
+
+/// Releases every button and pauses. Use it when the window loses keyboard focus.
+pub fn lose_focus(mut w: World) {
+    w.left = false
+    w.right = false
+    w.fire = false
+    if w.phase == .Playing { enter(mut w, .Paused) }
+}
+
+/// Runs as many fixed steps as `elapsed` seconds allow. A long stall counts as 0.1 seconds.
+pub fn advance(mut w: World, elapsed: f32) {
+    w.debt += std.f32.min(std.f32.max(elapsed, 0.0), 0.1)
+    while w.debt >= STEP {
+        w.debt -= STEP
+        step(mut w)
+    }
+}
+
+pub fn step(mut w: World) {
+    if w.phase == .Paused { return }
+    w.clock += STEP
+    w.phase_t += STEP
+    w.shake = std.f32.max(w.shake - 24.0 * STEP, 0.0)
+    move_droplets(mut w)
+    match w.phase {
+        .Title | .GameOver | .Paused => {}
+        .Playing => play(mut w)
+        .Dying => {
+            if w.phase_t > 1.6 {
+                if w.lives == 0 {
+                    enter(mut w, .GameOver)
+                } else {
+                    respawn(mut w)
+                    enter(mut w, .Playing)
+                }
+            }
+        }
+        .Cleared => {
+            move_ship(mut w)
+            if w.phase_t > 1.8 {
+                w.wave += 1
+                w.shield_t = 2.0
+                muster(mut w)
+                enter(mut w, .Playing)
+            }
+        }
+    }
+}
+
+priv fn play(mut w: World) {
+    move_ship(mut w)
+    shoot(mut w)
+    march(mut w)
+    move_leech(mut w)
+    move_shots(mut w)
+    release_drips(mut w)
+    move_drips(mut w)
+    if w.phase == .Playing && w.aliens.is_empty() { enter(mut w, .Cleared) }
+}
+
+priv fn move_ship(mut w: World) {
+    w.shield_t = std.f32.max(w.shield_t - STEP, 0.0)
+    let dir: f32 = if w.left == w.right { 0.0 } else if w.left { -1.0 } else { 1.0 }
+    let x = w.ship_x + dir * SHIP_SPEED * STEP
+    w.ship_x = std.f32.min(std.f32.max(x, MARGIN), WIDTH - MARGIN - SHIP_W)
+}
+
+priv fn shoot(mut w: World) {
+    w.reload = std.f32.max(w.reload - STEP, 0.0)
+    if w.fire && w.reload <= 0.0 {
+        w.shots.push(Point { x: w.ship_x + (SHIP_W - SHOT_W) / 2.0, y: SHIP_Y - SHOT_H })
+        w.reload = RELOAD
+    }
+}
+
+priv fn march(mut w: World) {
+    w.march_t += STEP
+    if w.aliens.is_empty() || w.march_t < march_delay(w.aliens.len(), w.wave) { return }
+    w.march_t = 0.0
+    w.stride = !w.stride
+    let dx: f32 = if w.marching_right { 9.0 } else { -9.0 }
+    let turn = false
+    for a in w.aliens {
+        let x = a.x + dx
+        if x < MARGIN || x + ALIEN_W > WIDTH - MARGIN { turn = true }
+    }
+    let lowest: f32 = 0.0
+    for a in mut w.aliens {
+        if turn { a.y += 18.0 } else { a.x += dx }
+        lowest = std.f32.max(lowest, a.y + ALIEN_H)
+    }
+    if turn { w.marching_right = !w.marching_right }
+    if lowest > 530.0 { crush_clots(mut w) }
+    if lowest >= SHIP_Y {
+        w.lives = 0
+        kill_ship(mut w)
+    }
+}
+
+/// Removes the clots that an alien touches.
+priv fn crush_clots(mut w: World) {
+    for a in w.aliens {
+        w.clots.retain { c => !overlaps(a.x, a.y, ALIEN_W, ALIEN_H, c.x, c.y, CLOT, CLOT) }
+    }
+}
+
+priv fn move_leech(mut w: World) {
+    if w.leech is .Some(l) {
+        let x = l.x + l.vx * STEP
+        w.leech = if x < -LEECH_W || x > WIDTH { .None } else { .Some(Leech { x, vx: l.vx }) }
+        return
+    }
+    w.leech_t -= STEP
+    if w.leech_t <= 0.0 {
+        w.leech_t = 14.0 + 10.0 * roll(mut w)
+        w.leech = if roll(mut w) < 0.5 {
+            .Some(Leech { x: -LEECH_W, vx: 110.0 })
+        } else {
+            .Some(Leech { x: WIDTH, vx: -110.0 })
+        }
+    }
+}
+
+priv fn move_shots(mut w: World) {
+    let i: u64 = 0
+    while i < w.shots.len() {
+        w.shots[i].y -= SHOT_SPEED * STEP
+        let s = w.shots[i]
+        if s.y < 40.0 || strike(mut w, s) {
+            let last = w.shots.len() - 1
+            w.shots[i] = w.shots[last]
+            w.shots.truncate(last)
+        } else {
+            i += 1
+        }
+    }
+}
+
+/// Applies the hit of one player shot. Returns true when the shot is used up.
+priv fn strike(mut w: World, s: Point) -> bool {
+    for i in 0..w.aliens.len() {
+        let a = w.aliens[i]
+        if overlaps(s.x, s.y, SHOT_W, SHOT_H, a.x, a.y, ALIEN_W, ALIEN_H) {
+            // Order does not matter to the rules, so the last alien fills the gap.
+            let last = w.aliens.len() - 1
+            w.aliens[i] = w.aliens[last]
+            w.aliens.truncate(last)
+            award(mut w, points(a.breed))
+            splatter(mut w, a.x + ALIEN_W / 2.0, a.y + ALIEN_H / 2.0, 16, 150.0)
+            return true
+        }
+    }
+    if w.leech is .Some(l) {
+        if overlaps(s.x, s.y, SHOT_W, SHOT_H, l.x, LEECH_Y, LEECH_W, LEECH_H) {
+            w.leech = .None
+            award(mut w, 150)
+            w.shake = 5.0
+            splatter(mut w, l.x + LEECH_W / 2.0, LEECH_Y + LEECH_H / 2.0, 60, 240.0)
+            return true
+        }
+    }
+    chip(mut w, s.x, s.y, SHOT_W, SHOT_H, 5.0)
+}
+
+priv fn award(mut w: World, n: u64) {
+    w.score += n
+    w.best = std.num.max(w.best, w.score)
+    w.pool = std.f32.min(w.pool + 0.35, POOL_MAX)
+}
+
+/// Removes the clots within `reach` of the rectangle, if the rectangle touches a clot.
+priv fn chip(mut w: World, x: f32, y: f32, rw: f32, rh: f32, reach: f32) -> bool {
+    let hit: Option<Point> = .None
+    for c in w.clots {
+        if overlaps(x, y, rw, rh, c.x, c.y, CLOT, CLOT) {
+            hit = .Some(c)
+            break
+        }
+    }
+    let .Some(h) = hit else { return false }
+    w.clots.retain { c =>
+        !overlaps(h.x - reach, h.y - reach, CLOT + 2.0 * reach, CLOT + 2.0 * reach, c.x, c.y, CLOT, CLOT)
+            || (c.x != h.x && c.y != h.y)
+    }
+    splatter(mut w, h.x, h.y, 4, 70.0)
+    true
+}
+
+priv fn release_drips(mut w: World) {
+    w.drip_t -= STEP
+    if w.drip_t > 0.0 || w.aliens.is_empty() { return }
+    let pace = 1.0 + 0.12 * std.num.min(w.wave, 12).to_f32()
+    w.drip_t = (0.35 + 0.9 * roll(mut w)) / pace
+    let pick = (roll(mut w) * w.aliens.len().to_f32()).to_u64()
+    let source = w.aliens[std.num.min(pick, w.aliens.len() - 1)]
+    // The lowest alien in the same column releases the drip.
+    for a in w.aliens {
+        if (a.x - source.x).abs() < 1.0 && a.y > source.y { source = a }
+    }
+    let speed = 170.0 + 90.0 * roll(mut w) + 10.0 * std.num.min(w.wave, 12).to_f32()
+    w.drips.push(Drip { x: source.x + (ALIEN_W - DRIP_W) / 2.0, y: source.y + ALIEN_H, speed })
+}
+
+priv fn move_drips(mut w: World) {
+    let i: u64 = 0
+    while i < w.drips.len() {
+        w.drips[i].y += w.drips[i].speed * STEP
+        let d = w.drips[i]
+        let hit_ship = w.shield_t <= 0.0
+            && overlaps(d.x, d.y, DRIP_W, DRIP_H, w.ship_x + 6.0, SHIP_Y + 6.0, SHIP_W - 12.0, SHIP_H - 6.0)
+        if hit_ship {
+            w.lives -= std.num.min(w.lives, 1)
+            kill_ship(mut w)
+            return
+        }
+        if d.y + DRIP_H > HEIGHT - w.pool || chip(mut w, d.x, d.y, DRIP_W, DRIP_H, 3.0) {
+            let last = w.drips.len() - 1
+            w.drips[i] = w.drips[last]
+            w.drips.truncate(last)
+        } else {
+            i += 1
+        }
+    }
+}
+
+/// Starts the death sequence. The caller changes `lives` first.
+priv fn kill_ship(mut w: World) {
+    w.shake = 12.0
+    splatter(mut w, w.ship_x + SHIP_W / 2.0, SHIP_Y + SHIP_H / 2.0, 120, 300.0)
+    w.drips.clear()
+    w.shots.clear()
+    enter(mut w, .Dying)
+}
+
+priv fn splatter(mut w: World, x: f32, y: f32, count: u64, force: f32) {
+    for _ in 0..count {
+        if w.droplets.len() >= MAX_DROPLETS { return }
+        let angle = 6.2831855 * roll(mut w)
+        let speed = force * (0.2 + 0.8 * roll(mut w))
+        let size = 2.0 + 4.0 * roll(mut w)
+        w.droplets.push(Droplet {
+            x
+            y
+            vx: std.f32.sin(angle) * speed
+            vy: std.f32.sin(angle + 1.5707964) * speed - 60.0
+            life: 2.5
+            size
+        })
+    }
+}
+
+priv fn move_droplets(mut w: World) {
+    for d in mut w.droplets {
+        d.vy += 520.0 * STEP
+        d.x += d.vx * STEP
+        d.y += d.vy * STEP
+        d.life -= STEP
+    }
+    let surface = HEIGHT - w.pool
+    w.droplets.retain { d => d.life > 0.0 && d.y < surface }
+}

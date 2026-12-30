@@ -1,0 +1,134 @@
+/// A triangle mesh in world units, with rectangles, pixel sprites and pixel text.
+namespace bloody_invaders.canvas
+
+/// Exact edges on all three sides, so that adjacent cells show no seam.
+const SHARP: u32 = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+
+/// Maps world units to window points: `scale` first, then the origin.
+pub struct Canvas {
+    tris: Vec<ui.engine.TriInst> = []
+    scale: f32 = 1.0
+    ox: f32 = 0.0
+    oy: f32 = 0.0
+}
+
+/// Fits a `w` by `h` world into the window, centred, with its proportions kept. The world stays
+/// below the top `inset` points.
+pub fn Canvas.fit(window: ui.Size, inset: f32, w: f32, h: f32) -> Canvas {
+    let room = window.h - inset
+    let scale = std.f32.max(std.f32.min(window.w / w, room / h), 0.05)
+    Canvas { scale, ox: (window.w - w * scale) / 2.0, oy: inset + (room - h * scale) / 2.0 }
+}
+
+/// Fills a rectangle with a vertical gradient from `top` to `bottom`.
+pub fn Canvas.shade(mut c: Canvas, x: f32, y: f32, w: f32, h: f32, top: ui.Color, bottom: ui.Color) {
+    let x0 = c.ox + x * c.scale
+    let y0 = c.oy + y * c.scale
+    let x1 = x0 + w * c.scale
+    let y1 = y0 + h * c.scale
+    c.tris.push(ui.engine.tri_inst(x0, y0, x1, y0, x0, y1, top, top, bottom, 1.0, ui.engine.NO_CLIP, SHARP))
+    c.tris.push(ui.engine.tri_inst(x1, y0, x1, y1, x0, y1, top, bottom, bottom, 1.0, ui.engine.NO_CLIP, SHARP))
+}
+
+pub fn Canvas.fill(mut c: Canvas, x: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
+    c.shade(x, y, w, h, ink, ink)
+}
+
+/// Draws the cells of `rows` that hold `mark`. Each cell is a square with side `px`.
+pub fn Canvas.sprite(mut c: Canvas, rows: [str], mark: u8, x: f32, y: f32, px: f32, ink: ui.Color) {
+    for r in 0..rows.len() {
+        let n = rows[r].len()
+        let i: u64 = 0
+        while i < n {
+            let from = i
+            while i < n && rows[r].byte(i) == mark { i += 1 }
+            if i > from {
+                c.fill(x + from.to_f32() * px, y + r.to_f32() * px, (i - from).to_f32() * px, px, ink)
+            } else {
+                i += 1
+            }
+        }
+    }
+}
+
+/// The width of `s` in world units: each glyph is 5 cells wide, with a gap of 1 cell.
+pub fn text_width(s: str, px: f32) -> f32 {
+    if s.is_empty() { 0.0 } else { (s.len() * 6 - 1).to_f32() * px }
+}
+
+/// Draws upper-case ASCII text with its top left corner at (`x`, `y`).
+pub fn Canvas.text(mut c: Canvas, s: str, x: f32, y: f32, px: f32, ink: ui.Color) {
+    for i in 0..s.len() {
+        let rows = glyph(s.byte(i))
+        for r in 0..7u64 {
+            let bits = rows[r]
+            let col: u64 = 0
+            while col < 5 {
+                let from = col
+                while col < 5 && lit(bits, col) { col += 1 }
+                if col > from {
+                    c.fill(x + (i * 6 + from).to_f32() * px, y + r.to_f32() * px, (col - from).to_f32() * px, px, ink)
+                } else {
+                    col += 1
+                }
+            }
+        }
+    }
+}
+
+pub fn Canvas.text_centred(mut c: Canvas, s: str, mid: f32, y: f32, px: f32, ink: ui.Color) {
+    c.text(s, mid - text_width(s, px) / 2.0, y, px, ink)
+}
+
+/// True when column `col` (0 is the left column) is set in a glyph row.
+priv fn lit(bits: u8, col: u64) -> bool {
+    (bits.to_u64() >> (4 - col)) & 1 == 1
+}
+
+/// The seven rows of a glyph. Each row holds 5 bits. An unknown character is blank.
+priv fn glyph(ch: u8) -> [u8; 7] {
+    match ch {
+        'A' => [14, 17, 17, 31, 17, 17, 17]
+        'B' => [30, 17, 17, 30, 17, 17, 30]
+        'C' => [14, 17, 16, 16, 16, 17, 14]
+        'D' => [30, 17, 17, 17, 17, 17, 30]
+        'E' => [31, 16, 16, 30, 16, 16, 31]
+        'F' => [31, 16, 16, 30, 16, 16, 16]
+        'G' => [14, 17, 16, 23, 17, 17, 15]
+        'H' => [17, 17, 17, 31, 17, 17, 17]
+        'I' => [14, 4, 4, 4, 4, 4, 14]
+        'J' => [7, 2, 2, 2, 2, 18, 12]
+        'K' => [17, 18, 20, 24, 20, 18, 17]
+        'L' => [16, 16, 16, 16, 16, 16, 31]
+        'M' => [17, 27, 21, 21, 17, 17, 17]
+        'N' => [17, 17, 25, 21, 19, 17, 17]
+        'O' => [14, 17, 17, 17, 17, 17, 14]
+        'P' => [30, 17, 17, 30, 16, 16, 16]
+        'Q' => [14, 17, 17, 17, 21, 18, 13]
+        'R' => [30, 17, 17, 30, 20, 18, 17]
+        'S' => [15, 16, 16, 14, 1, 1, 30]
+        'T' => [31, 4, 4, 4, 4, 4, 4]
+        'U' => [17, 17, 17, 17, 17, 17, 14]
+        'V' => [17, 17, 17, 17, 17, 10, 4]
+        'W' => [17, 17, 17, 21, 21, 21, 10]
+        'X' => [17, 17, 10, 4, 10, 17, 17]
+        'Y' => [17, 17, 17, 10, 4, 4, 4]
+        'Z' => [31, 1, 2, 4, 8, 16, 31]
+        '0' => [14, 17, 19, 21, 25, 17, 14]
+        '1' => [4, 12, 4, 4, 4, 4, 14]
+        '2' => [14, 17, 1, 2, 4, 8, 31]
+        '3' => [31, 2, 4, 2, 1, 17, 14]
+        '4' => [2, 6, 10, 18, 31, 2, 2]
+        '5' => [31, 16, 30, 1, 1, 17, 14]
+        '6' => [6, 8, 16, 30, 17, 17, 14]
+        '7' => [31, 1, 2, 4, 8, 8, 8]
+        '8' => [14, 17, 17, 14, 17, 17, 14]
+        '9' => [14, 17, 17, 15, 1, 2, 12]
+        ':' => [0, 12, 12, 0, 12, 12, 0]
+        '-' => [0, 0, 0, 31, 0, 0, 0]
+        '_' => [0, 0, 0, 0, 0, 0, 31]
+        '=' => [0, 0, 31, 0, 31, 0, 0]
+        '.' => [0, 0, 0, 0, 0, 12, 12]
+        _ => [0, 0, 0, 0, 0, 0, 0]
+    }
+}

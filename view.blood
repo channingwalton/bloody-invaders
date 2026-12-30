@@ -1,0 +1,295 @@
+/// Draws a `World`. This file reads the world and never changes it.
+namespace bloody_invaders.view
+
+const BAT_A: [str; 8] = [
+    "#.........#",
+    "##..#.#..##",
+    "###.###.###",
+    "###########",
+    "###o###o###",
+    "#.#######.#",
+    "....#.#....",
+    "....#.#....",
+]
+const BAT_B: [str; 8] = [
+    "....#.#....",
+    "....###....",
+    "..#######..",
+    ".##o###o##.",
+    "###########",
+    "###.###.###",
+    "##..#.#..##",
+    "#.........#",
+]
+const SKULL_A: [str; 8] = [
+    "..#######..",
+    ".#########.",
+    "##oo###oo##",
+    "##oo###oo##",
+    ".####o####.",
+    "..#######..",
+    "..#.#.#.#..",
+    "...........",
+]
+const SKULL_B: [str; 8] = [
+    "..#######..",
+    ".#########.",
+    "##oo###oo##",
+    "##oo###oo##",
+    ".####o####.",
+    "..#######..",
+    "...........",
+    "..#.#.#.#..",
+]
+const TICK_A: [str; 8] = [
+    "#...###...#",
+    ".#.#####.#.",
+    "..##ooo##..",
+    "####ooo####",
+    "..##ooo##..",
+    ".#.#####.#.",
+    "#...o.o...#",
+    "...........",
+]
+const TICK_B: [str; 8] = [
+    "....###....",
+    "#..#####..#",
+    ".###ooo###.",
+    "..##ooo##..",
+    ".###ooo###.",
+    "#..#####..#",
+    "....o.o....",
+    "...........",
+]
+/// A syringe that points up. `#` is steel, `o` is the plunger and `+` is the serum.
+const SYRINGE: [str; 12] = [
+    ".....#.....",
+    ".....#.....",
+    ".....#.....",
+    "....###....",
+    "...#+++#...",
+    "...#+++#...",
+    "...#+++#...",
+    "...#+++#...",
+    "#.#######.#",
+    "###########",
+    ".....o.....",
+    "...ooooo...",
+]
+const LEECH: [str; 7] = [
+    "....########....",
+    "..############..",
+    ".##o##o##o##o##.",
+    "################",
+    "################",
+    ".##############.",
+    "..#.#.#..#.#.#..",
+]
+
+/// The height in points of the strip that holds the window buttons. The host draws them on top
+/// of the content.
+pub const TITLE_BAR: f32 = 28.0
+
+fn rgb(c: u32) -> ui.Color { ui.Color.from_rgb(c, 1.0) }
+
+/// Paints one frame. `window` is the size of the window in points.
+pub fn paint(w: bloody_invaders.game.World, window: ui.Size) -> Vec<ui.engine.TriInst> {
+    let c = bloody_invaders.canvas.Canvas.fit(
+        window, TITLE_BAR, bloody_invaders.game.WIDTH, bloody_invaders.game.HEIGHT,
+    )
+    let home = (c.ox, c.oy)
+    backdrop(mut c, window)
+    c.ox = home.0 + std.f32.sin(w.clock * 71.0) * w.shake * c.scale
+    c.oy = home.1 + std.f32.sin(w.clock * 53.0) * w.shake * c.scale * 0.6
+    if w.phase == .Title {
+        title(mut c, w)
+    } else {
+        field(mut c, w)
+    }
+    pool(mut c, w)
+    c.ox = home.0
+    c.oy = home.1
+    curtain(mut c, w)
+    if w.phase != .Title { status(mut c, w) }
+    banner(mut c, w)
+    letterbox(mut c, window)
+    std.mem.take(mut c.tris)
+}
+
+priv fn backdrop(mut c: bloody_invaders.canvas.Canvas, window: ui.Size) {
+    let k = c.scale
+    let x = -c.ox / k
+    let y = -c.oy / k
+    c.shade(x, y, window.w / k, window.h / k, rgb(0x0B0205), rgb(0x2A040A))
+}
+
+/// Covers the space outside the world: blood above, black elsewhere. Without it, screen shake
+/// and droplets could show there.
+priv fn letterbox(mut c: bloody_invaders.canvas.Canvas, window: ui.Size) {
+    let black = rgb(0x050102)
+    let side = c.ox / c.scale
+    let above = c.oy / c.scale
+    let w = bloody_invaders.game.WIDTH
+    let h = bloody_invaders.game.HEIGHT
+    if side > 0.5 {
+        c.fill(-side, 0.0, side, window.h / c.scale, black)
+        c.fill(w, 0.0, side, window.h / c.scale, black)
+    }
+    let below = window.h / c.scale - above - h
+    if below > 0.5 { c.fill(0.0, h, w, below, black) }
+    c.fill(-side, -above, window.w / c.scale, above, rgb(0x6E0712))
+}
+
+/// Blood that runs down from the top edge.
+priv fn curtain(mut c: bloody_invaders.canvas.Canvas, w: bloody_invaders.game.World) {
+    c.fill(0.0, 0.0, bloody_invaders.game.WIDTH, 32.0, rgb(0x6E0712))
+    for i in 0..50u64 {
+        let n = i.to_f32()
+        let sway = std.f32.sin(n * 2.399) + std.f32.sin(n * 5.13 + w.clock * 0.5)
+        let len = 6.0 + 6.0 * std.f32.max(sway, 0.0)
+        c.shade(n * 12.0, 32.0, 12.0, len, rgb(0x6E0712), rgb(0xA30D1C))
+        c.fill(n * 12.0 + 3.0, 32.0 + len, 6.0, 3.0, rgb(0xA30D1C))
+    }
+}
+
+priv fn pool(mut c: bloody_invaders.canvas.Canvas, w: bloody_invaders.game.World) {
+    let depth = if w.phase == .Title { 26.0 } else { w.pool }
+    for i in 0..50u64 {
+        let n = i.to_f32()
+        let wave = 2.0 * std.f32.sin(n * 0.5 + w.clock * 1.7) + std.f32.sin(n * 0.9 - w.clock * 1.1)
+        let top = bloody_invaders.game.HEIGHT - depth - wave
+        c.shade(n * 12.0, top, 12.0, depth + wave, rgb(0xB01020), rgb(0x4A040C))
+        c.fill(n * 12.0, top, 12.0, 2.0, rgb(0xE8364A))
+    }
+}
+
+priv fn alien(mut c: bloody_invaders.canvas.Canvas, breed: bloody_invaders.game.Breed, stride: bool, x: f32, y: f32) {
+    let px = bloody_invaders.game.PIXEL
+    match breed {
+        .Bat => {
+            let rows = if stride { BAT_A } else { BAT_B }
+            c.sprite(rows, '#', x, y, px, rgb(0xC2183A))
+            c.sprite(rows, 'o', x, y, px, rgb(0xFFE14D))
+        }
+        .Skull => {
+            let rows = if stride { SKULL_A } else { SKULL_B }
+            c.sprite(rows, '#', x, y, px, rgb(0xE9DCC9))
+            c.sprite(rows, 'o', x, y, px, rgb(0x8E0B18))
+        }
+        .Tick => {
+            let rows = if stride { TICK_A } else { TICK_B }
+            c.sprite(rows, '#', x, y, px, rgb(0x8C2F1B))
+            c.sprite(rows, 'o', x, y, px, rgb(0xFF3B30))
+        }
+    }
+}
+
+priv fn leech(mut c: bloody_invaders.canvas.Canvas, x: f32, y: f32) {
+    c.sprite(LEECH, '#', x, y, 3.0, rgb(0x7A1FA2))
+    c.sprite(LEECH, 'o', x, y, 3.0, rgb(0xFF6B8A))
+}
+
+priv fn syringe(mut c: bloody_invaders.canvas.Canvas, x: f32, y: f32, px: f32) {
+    c.sprite(SYRINGE, '#', x, y, px, rgb(0xD5E3EA))
+    c.sprite(SYRINGE, 'o', x, y, px, rgb(0x7F97A3))
+    c.sprite(SYRINGE, '+', x, y, px, rgb(0x5DF2C2))
+}
+
+priv fn field(mut c: bloody_invaders.canvas.Canvas, w: bloody_invaders.game.World) {
+    for k in w.clots {
+        let shade = if ((k.x + k.y) / 6.0).to_u64() % 2 == 0 { 0x9C1F22 } else { 0x7D161B }
+        c.fill(k.x, k.y, bloody_invaders.game.CLOT, bloody_invaders.game.CLOT, rgb(shade))
+    }
+    for a in w.aliens { alien(mut c, a.breed, w.stride, a.x, a.y) }
+    if w.leech is .Some(l) { leech(mut c, l.x, bloody_invaders.game.LEECH_Y) }
+    for s in w.shots {
+        c.shade(s.x, s.y, bloody_invaders.game.SHOT_W, bloody_invaders.game.SHOT_H, rgb(0xE9FFF8), rgb(0x2FBF93))
+    }
+    for d in w.drips {
+        c.fill(d.x + 2.0, d.y, 2.0, 4.0, rgb(0xD0142A))
+        c.fill(d.x, d.y + 4.0, bloody_invaders.game.DRIP_W, 8.0, rgb(0xFF2B43))
+    }
+    let blink = w.shield_t > 0.0 && (w.shield_t * 10.0).to_u64() % 2 == 1
+    let gone = w.phase == .Dying || w.phase == .GameOver
+    if !gone && !blink { syringe(mut c, w.ship_x, bloody_invaders.game.SHIP_Y, bloody_invaders.game.PIXEL) }
+    for d in w.droplets {
+        let ink = if d.size > 4.0 { 0xD0142A } else { 0xFF3B4E }
+        c.fill(d.x - d.size / 2.0, d.y - d.size / 2.0, d.size, d.size, rgb(ink))
+    }
+}
+
+priv fn status(mut c: bloody_invaders.canvas.Canvas, w: bloody_invaders.game.World) {
+    let ink = rgb(0xFFE9E3)
+    c.text("SCORE ${w.score}", 14.0, 9.0, 2.0, ink)
+    c.text_centred("WAVE ${w.wave}", bloody_invaders.game.WIDTH / 2.0, 9.0, 2.0, ink)
+    let best = "BEST ${w.best}"
+    c.text(best, 500.0 - bloody_invaders.canvas.text_width(best, 2.0), 9.0, 2.0, ink)
+    for i in 0..w.lives { syringe(mut c, 520.0 + 22.0 * i.to_f32(), 4.0, 1.8) }
+}
+
+/// Draws text with drips below some of its letters.
+priv fn bleeding(mut c: bloody_invaders.canvas.Canvas, s: str, y: f32, px: f32, clock: f32) {
+    let left = (bloody_invaders.game.WIDTH - bloody_invaders.canvas.text_width(s, px)) / 2.0
+    c.text(s, left + px * 0.4, y + px * 0.4, px, rgb(0x4A040C))
+    c.text(s, left, y, px, rgb(0xE0182D))
+    for i in 0..s.len() {
+        if s.byte(i) == ' ' { continue }
+        let n = i.to_f32()
+        let len = px * (0.9 + 1.3 * std.f32.sin(n * 2.1 + clock * 0.8))
+        if len < 1.0 { continue }
+        // A thin drip near the middle of the letter does not make a D look like a P.
+        let x = left + px * (6.0 * n + (if i % 2 == 0 { 2.0 } else { 2.6 }))
+        c.shade(x, y + 7.0 * px, px * 0.4, len, rgb(0xE0182D), rgb(0x8E0B18))
+    }
+}
+
+priv fn title(mut c: bloody_invaders.canvas.Canvas, w: bloody_invaders.game.World) {
+    let mid = bloody_invaders.game.WIDTH / 2.0
+    let ink = rgb(0xFFE9E3)
+    let faint = rgb(0xC98A8A)
+    bleeding(mut c, "BLOODY", 90.0, 12.0, w.clock)
+    bleeding(mut c, "INVADERS", 220.0, 9.0, w.clock + 1.0)
+    let stride = (w.clock * 2.0).to_u64() % 2 == 0
+    leech(mut c, 190.0, 338.0)
+    c.text("= 150", 270.0, 341.0, 2.5, ink)
+    let y: f32 = 374.0
+    for b in [bloody_invaders.game.Breed.Bat, .Skull, .Tick] {
+        alien(mut c, b, stride, 197.0, y)
+        c.text("= ${bloody_invaders.game.points(b)}", 270.0, y + 3.0, 2.5, ink)
+        y += 36.0
+    }
+    c.text_centred("ARROWS MOVE   SPACE FIRES", mid, 510.0, 2.0, faint)
+    c.text_centred("P PAUSES   ESC QUITS", mid, 534.0, 2.0, faint)
+    if (w.clock * 1.6).to_u64() % 2 == 0 {
+        c.text_centred("PRESS SPACE TO DRAW BLOOD", mid, 584.0, 3.0, ink)
+    }
+}
+
+priv fn banner(mut c: bloody_invaders.canvas.Canvas, w: bloody_invaders.game.World) {
+    let mid = bloody_invaders.game.WIDTH / 2.0
+    let ink = rgb(0xFFE9E3)
+    match w.phase {
+        .Paused => {
+            shroud(mut c)
+            bleeding(mut c, "PAUSED", 250.0, 9.0, w.clock)
+            c.text_centred("PRESS P TO CONTINUE", mid, 366.0, 2.5, ink)
+        }
+        .Cleared => {
+            bleeding(mut c, "WAVE ${w.wave} DRAINED", 280.0, 5.0, w.clock)
+        }
+        .GameOver => {
+            shroud(mut c)
+            bleeding(mut c, "GAME OVER", 210.0, 9.0, w.clock)
+            c.text_centred("BLOOD TRAP: OUT_OF_LIVES", mid, 330.0, 2.5, rgb(0xFF6B78))
+            c.text_centred("SCORE ${w.score}", mid, 370.0, 4.0, ink)
+            if w.phase_t > 0.8 { c.text_centred("PRESS SPACE FOR A TRANSFUSION", mid, 430.0, 2.5, ink) }
+        }
+        _ => {}
+    }
+}
+
+/// Darkens the field behind a message.
+priv fn shroud(mut c: bloody_invaders.canvas.Canvas) {
+    let ink = ui.Color.from_rgb(0x0B0205, 0.9)
+    c.fill(0.0, 170.0, bloody_invaders.game.WIDTH, 310.0, ink)
+}
